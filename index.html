@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>穹痕行者</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a1209'/%3E%3Cpath d='M6 24h20M8 24V13l8-6 8 6v11' stroke='%23e8b64a' stroke-width='2.2' fill='none' stroke-linejoin='miter'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --sand:#e6c28e; --ink:#170f07; --gold:#f0b93f;
+    --paper:#f4e6ca; --stone:#5a4433;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#120c06}
+  body{
+    font-family:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;
+    color:var(--paper); -webkit-font-smoothing:antialiased;
+    display:flex;align-items:center;justify-content:center;
+    padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px);
+  }
+  .wrap{text-align:center;max-width:420px;width:100%}
+  .mark{
+    font-size:clamp(30px,8vw,46px);letter-spacing:.14em;
+    color:var(--sand);text-shadow:0 2px 24px rgba(240,185,63,.22);
+  }
+  .rule{height:1px;margin:18px auto 0;width:64px;
+    background:linear-gradient(90deg,transparent,var(--gold),transparent)}
+  .bar{
+    margin:30px auto 0;width:180px;height:2px;
+    background:rgba(244,230,202,.14);overflow:hidden;
+  }
+  .bar i{display:block;height:100%;width:0%;
+    background:linear-gradient(90deg,#b5772e,var(--gold));
+    transition:width .3s ease}
+  .hint{margin-top:16px;font-size:12px;letter-spacing:.2em;opacity:.55;min-height:1.4em}
+  .err{margin-top:20px;font-size:13px;line-height:1.9;opacity:.8;display:none}
+  .err button{
+    margin-top:16px;font:inherit;font-size:14px;letter-spacing:.1em;
+    padding:10px 26px;background:transparent;color:var(--sand);
+    border:1px solid rgba(230,194,142,.4);cursor:pointer;
+  }
+  .err button:active{background:rgba(240,185,63,.12)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="mark">穹痕行者</div>
+  <div class="rule"></div>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="hint" id="hint">正在检查版本</div>
+  <div class="err" id="err">
+    <div id="errmsg"></div>
+    <button id="retry">重试</button>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+/* =========================================================
+   网页入口加载器
+   ---------------------------------------------------------
+   职责只有一件：确保玩家打开时拿到的是最新版本。
+   游戏本体在 game.html，静态文件无法自己失效，
+   所以这里用 version.json 的 buildId 做缓存击穿：
+
+     1. 取 version.json（强制绕过缓存）
+     2. 读出 buildId
+     3. 跳转 game.html?v=<buildId>
+
+   只要发布时 buildId 变了，URL 就变了，浏览器必然重新下载。
+   玩家不需要清缓存，也不需要手动刷新。
+
+   取不到 version.json 时（离线、网络异常）直接按本地缓存打开，
+   不阻断游玩 —— 宁可旧一点，也不能打不开。
+   ========================================================= */
+
+const HINT = document.getElementById('hint');
+const BAR  = document.getElementById('bar');
+const ERR  = document.getElementById('err');
+const ERRMSG = document.getElementById('errmsg');
+const RETRY = document.getElementById('retry');
+
+const TIMEOUT_MS = 6000;
+let started = false;
+
+function progress(p){ BAR.style.width = Math.min(100, Math.max(0, p)) + '%'; }
+function hint(t){ HINT.textContent = t; }
+
+function go(url){
+  if (started) return;
+  started = true;
+  progress(100);
+  hint('正在进入');
+  // replace：不在历史里留加载页，返回键直接退出游戏
+  location.replace(url);
+}
+
+function fallback(reason){
+  // 拿不到版本信息也要能玩。用不带参数的地址，交给浏览器缓存策略。
+  console.warn('[loader]', reason);
+  go('./game.html');
+}
+
+function fail(msg){
+  if (started) return;
+  ERR.style.display = 'block';
+  ERRMSG.textContent = msg;
+  hint('加载失败');
+}
+
+async function fetchVersion(){
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    // no-store + 时间戳双保险：有的 CDN 会忽略 no-store
+    const res = await fetch('./version.json?t=' + Date.now(), {
+      cache: 'no-store',
+      signal: ctl.signal
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function boot(){
+  progress(15);
+  hint('正在检查版本');
+
+  let info;
+  try {
+    info = await fetchVersion();
+  } catch (e) {
+    // 网络问题不该拦住玩家
+    fallback('version.json 不可用: ' + (e && e.message));
+    return;
+  }
+
+  const buildId = (info && info.buildId) ? String(info.buildId) : '';
+  const version = (info && info.version) ? String(info.version) : '';
+
+  if (!buildId){
+    fallback('version.json 缺 buildId');
+    return;
+  }
+
+  progress(45);
+  hint(version ? ('版本 ' + version) : '准备中');
+
+  // 记录本次看到的版本，便于游戏内显示 / 排障
+  try {
+    localStorage.setItem('qh_last_build', buildId);
+    localStorage.setItem('qh_last_version', version);
+  } catch (e) { /* 隐私模式下写不进去，忽略 */ }
+
+  progress(75);
+  // buildId 作为查询参数 → 内容变则 URL 变，必然击穿缓存
+  go('./game.html?v=' + encodeURIComponent(buildId));
+}
+
+RETRY.addEventListener('click', () => {
+  ERR.style.display = 'none';
+  boot();
+});
+
+// 兜底：无论发生什么，8 秒后必须进游戏
+setTimeout(() => { if (!started) fallback('加载超时'); }, 8000);
+
+boot();
+})();
+</script>
+</body>
+</html>
