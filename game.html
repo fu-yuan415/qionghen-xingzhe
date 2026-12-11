@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="qh-version" content="1.0.7">
-<meta name="qh-build" content="159db1399458de7e">
+<meta name="qh-version" content="1.0.8">
+<meta name="qh-build" content="1357403dff8d975a">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>穹痕行者</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a1209'/%3E%3Cpath d='M6 24h20M8 24V13l8-6 8 6v11' stroke='%23e8b64a' stroke-width='2.2' fill='none' stroke-linejoin='miter'/%3E%3C/svg%3E">
@@ -2226,13 +2226,21 @@ sun.castShadow = true;
    而雾已经推到 496 米，中景全是"无影区"，观感很假。
    扩到 ±78m 并提高贴图分辨率来抵消精度损失。
    注意：here 提高分辨率是为了覆盖更大范围后仍保持接近的像素密度。 */
-sun.shadow.mapSize.set(window.innerWidth < 820 ? 1024 : 2048, window.innerWidth < 820 ? 1024 : 2048);
+/* 阴影分辨率按设备能力自适应。
+   2048² 的阴影贴图在手机上要额外 4 倍填充率，而且 shadowMap 会把
+   整个场景再渲一遍 —— 这是"手机端打开卡"的主要成本之一。
+   手机（窄屏或小内存设备）一律降到 1024，桌面才给 2048。 */
+const isHandheld = window.innerWidth < 900 ||
+  (typeof navigator !== 'undefined' && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+const SHADOW_RES = isHandheld ? 1024 : 2048;
+sun.shadow.mapSize.set(SHADOW_RES, SHADOW_RES);
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 260;
-sun.shadow.camera.left = -78;
-sun.shadow.camera.right = 78;
-sun.shadow.camera.top = 82;
-sun.shadow.camera.bottom = -62;
+const SHADOW_SPAN = isHandheld ? 54 : 78;
+sun.shadow.camera.left = -SHADOW_SPAN;
+sun.shadow.camera.right = SHADOW_SPAN;
+sun.shadow.camera.top = SHADOW_SPAN * 1.05;
+sun.shadow.camera.bottom = -SHADOW_SPAN * 0.80;
 sun.shadow.bias = -0.0016;
 sun.shadow.normalBias = 0.052;
 scene.add(sun);
@@ -7196,11 +7204,37 @@ function updateWeather(dt){
   pos.needsUpdate = true;
 }
 
+/* 自适应画质：连续掉帧就自动降级，玩家不用自己去设置里找开关。
+   只在标准画质下触发，且最多降一次（降到 smooth 就不再动），
+   避免在设置里反复横跳。 */
+let perfAcc = 0, perfFrames = 0, perfDropped = false;
+function watchPerf(elapsed){
+  if(perfDropped || quality === 'smooth') return;
+  // 只统计游戏中，且跳过前 2 秒（启动期 shader 编译不算）
+  if(G.state !== 'playing' || G.t < 2) return;
+  perfAcc += elapsed; perfFrames++;
+  if(perfFrames < 90) return;
+  const avg = perfAcc / perfFrames;
+  perfAcc = 0; perfFrames = 0;
+  // 平均帧时间 > 33ms 说明稳定低于 30fps
+  if(avg > 0.033){
+    perfDropped = true;
+    try{
+      localStorage.setItem('temple_quality','smooth');
+      if(typeof toast === 'function') toast('已自动切换到流畅画质', 'shield');
+    }catch(e){}
+    quality = 'smooth';
+    try{ applyRelief(biomeIndexNow()); }catch(e){}
+    try{ onResize(); }catch(e){}
+  }
+}
+
 function tick(){
   requestAnimationFrame(tick);
   if(document.hidden) return;            // 切后台：不渲染
   const elapsed = clock.getDelta();
   const dt = Math.min(elapsed, 0.05);
+  watchPerf(elapsed);
   if(G.state === 'paused'){
     if(needsRedraw){ renderer.render(scene,camera); needsRedraw = false; }
     return;
@@ -7387,7 +7421,15 @@ function onResize(){
   baseFov = (w/h < 0.8) ? 70 : 57;
   applyFov();
   const smoothMode = quality === 'smooth';
-  const pixelRatio = Math.min(window.devicePixelRatio||1,smoothMode ? 0.85 : (w < 820 ? 1.5 : 1.75));
+  /* 像素比：手机是"打开就卡"的第一元凶。
+     手机 devicePixelRatio 通常是 2.5~3.5，原式 Math.min(dpr, 1.5) 会以 1.5 倍
+     像素密度渲染 —— 像素量是 1.0 的 2.25 倍，直接吃掉帧率。
+     而 3D 跑酷在手机屏上 1.0~1.2 已经足够清晰（有 AA，且画面本身是低多边形风）。
+     桌面才给到 1.5/1.75。 */
+  const dpr = window.devicePixelRatio || 1;
+  const handheld = w < 900 || dpr > 2;
+  const cap = smoothMode ? 0.85 : (handheld ? 1.15 : (w < 1400 ? 1.5 : 1.75));
+  const pixelRatio = Math.min(dpr, cap);
   renderer.shadowMap.enabled = !smoothMode;
   sun.castShadow = !smoothMode;
   renderer.setPixelRatio(pixelRatio);
