@@ -1,8 +1,8 @@
 {
-  "version": "1.0.4",
-  "buildId": "5a524912ee7f299b",
-  "sha256": "1138e89c9c8d03ea62a9039b2b7bbb77fd40a0f96f1005c60be5334f75142b84",
+  "version": "1.0.5",
+  "buildId": "0e017670255faffa",
+  "sha256": "665eb806fc41330ac0b5065abf4b2452e79cb43159a85e5ba64b0db4b0714f73",
   "gameUrl": "./game.html",
-  "changelog": "版本 1.0.4",
+  "changelog": "版本 1.0.5",
   "publishedAt": "2026-12-11"
 }
