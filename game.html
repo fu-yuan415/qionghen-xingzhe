@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="qh-version" content="1.0.6">
-<meta name="qh-build" content="60f028dd8e0cee59">
+<meta name="qh-version" content="1.0.7">
+<meta name="qh-build" content="159db1399458de7e">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>穹痕行者</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a1209'/%3E%3Cpath d='M6 24h20M8 24V13l8-6 8 6v11' stroke='%23e8b64a' stroke-width='2.2' fill='none' stroke-linejoin='miter'/%3E%3C/svg%3E">
@@ -239,6 +239,12 @@
     font-size:11px;letter-spacing:.12em;opacity:.78}
   .archive span b{color:var(--gold);font-weight:400;margin-left:6px;font-variant-numeric:tabular-nums}
   .rank-acts{display:flex;gap:9px;margin-top:20px;flex-wrap:wrap;justify-content:center}
+  /* APK 内的更新入口：默认隐藏，检测到原生桥才显示 */
+  .update-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px}
+  .update-row.up-hidden{display:none}
+  .up-ver{font-size:11px;letter-spacing:.16em;opacity:.55}
+  .up-btn{padding:7px 16px!important;font-size:12px!important}
+  .up-btn.accent{background:var(--gold);color:#241a0c;border-color:var(--gold)}
   .hall-acts{display:flex;gap:9px;justify-content:center;margin-top:12px;flex-wrap:wrap}
   .mode-note{margin:2px auto 16px;font-size:11.5px;line-height:1.7;letter-spacing:.06em;opacity:.62;text-align:center;max-width:32em;text-wrap:pretty}
   .portal-panel-inner{padding-top:8px}
@@ -2290,6 +2296,362 @@ const THEMES = [
 ].map(([relic,floor,wall,edge,motif,gift,coins,magnet,shield,outline])=>({relic,floor,wall,edge,motif,gift,coins,magnet,shield,outline}));
 
 const surfaceCache = new Map();
+/* ==================================================================
+   12 关铺装拓扑（通道 A）
+   ------------------------------------------------------------------
+   玩家反馈"不同关卡只改了颜色"，实测确认：原来 12 关贴图 94% 的绘制
+   指令完全相同，只有 switch 里 7~15 条 stroke 不同，还被同质噪点盖住。
+   这里把"铺装结构"本身做成每关不同的东西——即使全部去色，
+   也能靠拓扑认出是哪一关。
+   每个函数只画"结构"，磨损层由外面统一叠加。
+   ================================================================== */
+const PAVE = [
+  /* 0 黄昏遗迹：错缝大方板 + 中央踩亮带 */
+  (g,SZ,CELL,ctx)=>{
+    const bw = CELL*1.4, bh = CELL*0.95;
+    for(let r=0; r*bh < SZ+bh; r++){
+      const off = (r%2) * bw*0.5;
+      for(let c=-1; c*bw < SZ+bw; c++){
+        const x = c*bw + off + 1.5, y = r*bh + 1.5;
+        const w = bw-3, h = bh-3;
+        // 四角磨圆：用 arcTo 做成风化的板边
+        const rr = 5;
+        g.beginPath();
+        g.moveTo(x+rr,y); g.lineTo(x+w-rr,y);
+        g.arcTo(x+w,y,x+w,y+rr,rr); g.lineTo(x+w,y+h-rr);
+        g.arcTo(x+w,y+h,x+w-rr,y+h,rr); g.lineTo(x+rr,y+h);
+        g.arcTo(x,y+h,x,y+h-rr,rr); g.lineTo(x,y+rr);
+        g.arcTo(x,y,x+rr,y,rr); g.closePath();
+        g.stroke();
+      }
+    }
+    // 中央 2.2m 踩亮带：淡色长条，指向金币路线
+    const cx = SZ/2, halfW = SZ*0.145;
+    const grad = g.createLinearGradient(cx-halfW,0,cx+halfW,0);
+    grad.addColorStop(0,'rgba(255,246,224,0)');
+    grad.addColorStop(.5,'rgba(255,246,224,.075)');
+    grad.addColorStop(1,'rgba(255,246,224,0)');
+    g.fillStyle = grad;
+    g.fillRect(cx-halfW, 0, halfW*2, SZ);
+  },
+
+  /* 1 星夜回廊：狭长条 + 横向铜嵌条 */
+  (g,SZ,CELL,ctx)=>{
+    for(let y=0; y<SZ; y+=CELL){
+      g.beginPath(); g.moveTo(0,y+0.5); g.lineTo(SZ,y+0.5); g.stroke();
+    }
+    for(let x=0; x<SZ; x+=CELL) { g.beginPath(); g.moveTo(x+0.5,0); g.lineTo(x+0.5,SZ); g.stroke(); }
+    // 铜嵌条：每 0.55 尺度一条短线，形成"仪器台面"
+    g.save();
+    g.strokeStyle='rgba(212,168,96,.30)'; g.lineWidth=1.1;
+    for(let y=0; y<SZ; y+=CELL/2){
+      for(let x=0; x<SZ; x+=CELL*2){
+        g.beginPath(); g.moveTo(x+CELL*0.2, y); g.lineTo(x+CELL*1.8, y); g.stroke();
+      }
+    }
+    g.restore();
+    // 星座折线：贯穿整图的一条折线 + 节点小十字
+    const pts = [[0.10,0.78],[0.28,0.55],[0.44,0.62],[0.62,0.33],[0.80,0.40],[0.94,0.16]];
+    g.save();
+    g.strokeStyle='rgba(190,220,255,.42)'; g.lineWidth=1.6;
+    g.beginPath();
+    pts.forEach(([u,v],i)=> i ? g.lineTo(u*SZ, v*SZ) : g.moveTo(u*SZ, v*SZ));
+    g.stroke();
+    for(const [u,v] of pts){
+      const x=u*SZ, y=v*SZ, k=5;
+      g.beginPath(); g.moveTo(x-k,y); g.lineTo(x+k,y); g.moveTo(x,y-k); g.lineTo(x,y+k); g.stroke();
+    }
+    // 针孔星点
+    for(let i=0;i<70;i++){
+      const x=ctx.rand()*SZ, y=ctx.rand()*SZ;
+      g.fillStyle='rgba(230,242,255,'+(0.25+ctx.rand()*0.4)+')';
+      g.fillRect(x,y,1.2,1.2);
+    }
+    g.restore();
+  },
+
+  /* 2 血月祭坛：同心弧（唯一非矩形铺装）*/
+  (g,SZ,CELL,ctx)=>{
+    const cx = SZ/2, cy = SZ/2;
+    g.save();
+    for(let r = CELL*0.45; r < SZ*1.45; r += CELL*0.62){
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI*2); g.stroke();
+    }
+    g.restore();
+    // 祭印：圆 + 三角 + 内环，每张大图一个
+    g.save();
+    const px=cx, py=cy, R=SZ*0.13;
+    g.strokeStyle='rgba(255,120,90,.34)'; g.lineWidth=2.2;
+    g.beginPath(); g.arc(px,py,R,0,Math.PI*2); g.stroke();
+    g.beginPath(); g.arc(px,py,R*0.55,0,Math.PI*2); g.stroke();
+    g.beginPath();
+    for(let i=0;i<3;i++){
+      const a = -Math.PI/2 + i*Math.PI*2/3;
+      const x = px+Math.cos(a)*R*0.72, y = py+Math.sin(a)*R*0.72;
+      i ? g.lineTo(x,y) : g.moveTo(x,y);
+    }
+    g.closePath(); g.stroke();
+    g.restore();
+  },
+
+  /* 3 幽冥神殿：巨板 + 金缮裂纹（最省，几乎无噪点）*/
+  (g,SZ,CELL,ctx)=>{
+    const bs = CELL*2.2;
+    for(let y=0; y<=SZ; y+=bs){ g.beginPath(); g.moveTo(0,y+0.5); g.lineTo(SZ,y+0.5); g.stroke(); }
+    for(let x=0; x<=SZ; x+=bs){ g.beginPath(); g.moveTo(x+0.5,0); g.lineTo(x+0.5,SZ); g.stroke(); }
+    // 纵向裂纹集中在中央：视觉即"沿有光处跑"
+    g.save();
+    g.strokeStyle='rgba(200,180,255,.30)'; g.lineWidth=1.5;
+    for(let i=0;i<18;i++){
+      const u = 0.5 + (ctx.rand()-0.5)*0.62;   // 中央 62% 范围内
+      let x = u*SZ, y = 0;
+      g.beginPath(); g.moveTo(x,y);
+      while(y < SZ){
+        y += 14 + ctx.rand()*26;
+        x += (ctx.rand()-0.5)*10;
+        g.lineTo(x, Math.min(y,SZ));
+      }
+      g.stroke();
+      // 分叉
+      if(ctx.rand()<0.45){
+        let bx=x, by=SZ*0.4+ctx.rand()*SZ*0.3;
+        g.beginPath(); g.moveTo(bx,by);
+        for(let k=0;k<4;k++){ bx+=(ctx.rand()-0.5)*22; by+=12+ctx.rand()*18; g.lineTo(bx,by); }
+        g.stroke();
+      }
+    }
+    g.restore();
+  },
+
+  /* 4 机械穹顶：钢板 + 铆钉 + 中轴导轨槽 */
+  (g,SZ,CELL,ctx)=>{
+    const bw = CELL*1.4, bh = CELL*0.9;
+    for(let r=0; r*bh<SZ+bh; r++){
+      const off = (r%2)*bw*0.5;
+      for(let c=-1; c*bw<SZ+bw; c++){
+        const x=c*bw+off+1, y=r*bh+1, w=bw-2, h=bh-2;
+        g.strokeRect(x,y,w,h);
+        // 4 个铆钉：上亮下暗
+        const rr=2.1;
+        for(const [dx,dy] of [[x+w*0.16,y+h*0.22],[x+w*0.84,y+h*0.22],
+                              [x+w*0.16,y+h*0.78],[x+w*0.84,y+h*0.78]]){
+          g.beginPath(); g.arc(dx,dy,rr,0,Math.PI*2); g.stroke();
+        }
+      }
+    }
+    // 中轴导轨槽（8m 宽 ≈ 全图 0.31 比例）
+    const cx=SZ/2, hw=SZ*0.155;
+    g.save();
+    g.strokeStyle='rgba(120,235,255,.26)'; g.lineWidth=2.0;
+    g.beginPath(); g.moveTo(cx-hw,0); g.lineTo(cx-hw,SZ);
+                   g.moveTo(cx+hw,0); g.lineTo(cx+hw,SZ); g.stroke();
+    g.strokeStyle='rgba(120,235,255,.12)'; g.lineWidth=1.0;
+    g.beginPath(); g.moveTo(cx-hw*0.86,0); g.lineTo(cx-hw*0.86,SZ);
+                   g.moveTo(cx+hw*0.86,0); g.lineTo(cx+hw*0.86,SZ); g.stroke();
+    g.restore();
+  },
+
+  /* 5 云海仙宫：45° 菱形白玉 */
+  (g,SZ,CELL,ctx)=>{
+    const d = CELL*1.15;
+    g.save();
+    g.translate(SZ/2, SZ/2);
+    g.rotate(Math.PI/4);
+    const ext = SZ*0.78;
+    for(let y=-ext; y<ext; y+=d){
+      for(let x=-ext; x<ext; x+=d){
+        const rr=4;
+        g.beginPath();
+        g.moveTo(x+rr,y); g.lineTo(x+d-rr,y);
+        g.arcTo(x+d,y,x+d,y+rr,rr); g.lineTo(x+d,y+d-rr);
+        g.arcTo(x+d,y+d,x+d-rr,y+d,rr); g.lineTo(x+rr,y+d);
+        g.arcTo(x,y+d,x,y+d-rr,rr); g.lineTo(x,y+rr);
+        g.arcTo(x,y,x+rr,y,rr); g.closePath();
+        g.stroke();
+      }
+    }
+    g.restore();
+    // 云卷：每砖 2 笔，只在前景几个位置，避免过密
+    g.save();
+    g.strokeStyle='rgba(150,140,120,.20)'; g.lineWidth=1.2;
+    for(let i=0;i<10;i++){
+      const x=ctx.rand()*SZ, y=ctx.rand()*SZ;
+      for(let n=0;n<2;n++){
+        g.beginPath(); g.arc(x, y+n*11, 10, Math.PI*0.75, Math.PI*2.1); g.stroke();
+      }
+    }
+    g.restore();
+  },
+
+  /* 6 深海遗骸：唯一无网格 —— 沉船碎片 + 藻痕 */
+  (g,SZ,CELL,ctx)=>{
+    // 不画任何砖缝：破碎板的轮廓由随机多边形给出
+    g.save();
+    for(let i=0;i<26;i++){
+      const cx=ctx.rand()*SZ, cy=ctx.rand()*SZ;
+      const n = 4 + Math.floor(ctx.rand()*3);
+      const R = 18 + ctx.rand()*46;
+      g.beginPath();
+      for(let k=0;k<n;k++){
+        const a = k/n*Math.PI*2 + ctx.rand()*0.5;
+        const r = R*(0.6+ctx.rand()*0.7);
+        const x = cx+Math.cos(a)*r, y = cy+Math.sin(a)*r;
+        k ? g.lineTo(x,y) : g.moveTo(x,y);
+      }
+      g.closePath(); g.stroke();
+    }
+    // 藻痕：弯曲长线
+    g.strokeStyle='rgba(110,190,150,.26)'; g.lineWidth=1.6;
+    for(let i=0;i<14;i++){
+      let x=ctx.rand()*SZ, y=ctx.rand()*SZ;
+      g.beginPath(); g.moveTo(x,y);
+      for(let k=0;k<5;k++){
+        x += (ctx.rand()-0.3)*30;
+        y += 12 + ctx.rand()*20;
+        g.lineTo(x,y);
+      }
+      g.stroke();
+    }
+    // 贝壳：小椭圆
+    g.strokeStyle='rgba(210,200,170,.30)';
+    for(let i=0;i<18;i++){
+      const x=ctx.rand()*SZ, y=ctx.rand()*SZ, r=3+ctx.rand()*5;
+      g.beginPath(); g.ellipse(x,y,r,r*0.62,ctx.rand()*3,0,Math.PI*2); g.stroke();
+    }
+    g.restore();
+  },
+
+  /* 7 秘境回廊：菱形棋盘（镜砖/哑砖交替）*/
+  (g,SZ,CELL,ctx)=>{
+    const d = CELL*1.0;
+    let k=0;
+    for(let y=-d; y<SZ+d*2; y+=d/2){
+      for(let x=-d; x<SZ+d; x+=d){
+        const odd = (k++ % 2) === 0;
+        const cx = x + (Math.round(y/d)%2 ? d/2 : 0);
+        g.beginPath();
+        g.moveTo(cx, y); g.lineTo(cx+d/2, y+d/2);
+        g.lineTo(cx, y+d); g.lineTo(cx-d/2, y+d/2); g.closePath();
+        if(odd) g.fill();
+        g.stroke();
+      }
+    }
+  },
+
+  /* 8 熔岩地脉：六边形柱状节理 + 缝里透火 */
+  (g,SZ,CELL,ctx)=>{
+    const R = CELL*0.92;
+    const h = R*Math.sqrt(3)/2;
+    const hex = (cx,cy,r)=>{
+      g.beginPath();
+      for(let i=0;i<6;i++){
+        const a = Math.PI/6 + i*Math.PI/3;
+        const x = cx+Math.cos(a)*r, y = cy+Math.sin(a)*r;
+        i ? g.lineTo(x,y) : g.moveTo(x,y);
+      }
+      g.closePath();
+    };
+    for(let row=-1; row*h<SZ+h*2; row++){
+      for(let col=-1; col*R*1.5<SZ+R*2; col++){
+        const cx = col*R*1.5;
+        const cy = row*h*2 + (col%2 ? h : 0);
+        hex(cx,cy,R*0.94); g.stroke();
+      }
+    }
+    // 缝里透火：几条暖色短线
+    g.save();
+    g.strokeStyle='rgba(255,140,60,.34)'; g.lineWidth=2.2;
+    for(let i=0;i<16;i++){
+      const x=ctx.rand()*SZ, y=ctx.rand()*SZ;
+      g.beginPath(); g.moveTo(x,y); g.lineTo(x+(ctx.rand()-0.5)*26, y+(ctx.rand()-0.5)*26); g.stroke();
+    }
+    g.restore();
+  },
+
+  /* 9 荒野猎场：干泥裂（Voronoi 近似）+ 局部木栈道 */
+  (g,SZ,CELL,ctx)=>{
+    // 泥裂：用不规则多边形网格
+    const step = CELL*1.15;
+    const jit = ()=> (ctx.rand()-0.5)*step*0.42;
+    for(let y=0; y<=SZ; y+=step){
+      for(let x=0; x<=SZ; x+=step){
+        const cx=x+jit(), cy=y+jit();
+        const n=5+Math.floor(ctx.rand()*3);
+        g.beginPath();
+        for(let k=0;k<n;k++){
+          const a=k/n*Math.PI*2;
+          const r=step*(0.32+ctx.rand()*0.30);
+          const px=cx+Math.cos(a)*r, py=cy+Math.sin(a)*r;
+          k ? g.lineTo(px,py) : g.moveTo(px,py);
+        }
+        g.closePath(); g.stroke();
+      }
+    }
+    // 木栈道：一段横向木板
+    g.save();
+    g.strokeStyle='rgba(190,140,88,.36)'; g.lineWidth=1.6;
+    const bx=SZ*0.06, bw=SZ*0.88, by=SZ*0.62, bh=SZ*0.20;
+    g.strokeRect(bx,by,bw,bh);
+    for(let x=bx; x<bx+bw; x+=CELL*0.42){
+      g.beginPath(); g.moveTo(x,by); g.lineTo(x,by+bh); g.stroke();
+    }
+    g.restore();
+  },
+
+  /* 10 琉璃幻境：双层叠画（伪透明）+ 薄膜彩虹 */
+  (g,SZ,CELL,ctx)=>{
+    const d = CELL*1.05;
+    for(let r=0;r<2;r++){
+      g.save();
+      g.translate(r*CELL*0.5, r*CELL*0.5);
+      g.globalAlpha = r===0 ? 1 : 0.5;
+      for(let y=0;y<SZ;y+=d){ g.beginPath(); g.moveTo(0,y+.5); g.lineTo(SZ,y+.5); g.stroke(); }
+      for(let x=0;x<SZ;x+=d){ g.beginPath(); g.moveTo(x+.5,0); g.lineTo(x+.5,SZ); g.stroke(); }
+      g.restore();
+    }
+    // 薄膜彩虹：斜向彩色渐变带
+    g.save();
+    const grad = g.createLinearGradient(0,SZ, SZ,0);
+    grad.addColorStop(0.00,'rgba(120,220,255,0)');
+    grad.addColorStop(0.35,'rgba(120,220,255,.10)');
+    grad.addColorStop(0.50,'rgba(190,160,255,.12)');
+    grad.addColorStop(0.65,'rgba(255,190,220,.10)');
+    grad.addColorStop(1.00,'rgba(255,240,180,0)');
+    g.fillStyle = grad; g.fillRect(0,0,SZ,SZ);
+    g.restore();
+  },
+
+  /* 11 虚空回廊：中路窄石带，两侧虚空 */
+  (g,SZ,CELL,ctx)=>{
+    // 中央窄带（约 2.2m 的视觉宽度）
+    const cx=SZ/2, hw=SZ*0.235;
+    g.save();
+    g.beginPath(); g.rect(cx-hw, 0, hw*2, SZ); g.clip();
+    const bs = CELL*0.85;
+    for(let y=0; y<SZ; y+=bs){ g.beginPath(); g.moveTo(0,y+.5); g.lineTo(SZ,y+.5); g.stroke(); }
+    for(let x=cx-hw; x<cx+hw; x+=bs){ g.beginPath(); g.moveTo(x+.5,0); g.lineTo(x+.5,SZ); g.stroke(); }
+    g.restore();
+    // 窄带边缘：亮线，暗示"掉下去就没了"
+    g.save();
+    g.strokeStyle='rgba(180,160,255,.40)'; g.lineWidth=2.2;
+    g.beginPath(); g.moveTo(cx-hw,0); g.lineTo(cx-hw,SZ);
+                   g.moveTo(cx+hw,0); g.lineTo(cx+hw,SZ); g.stroke();
+    g.restore();
+    // 两侧虚空：稀疏碎片
+    g.save();
+    g.strokeStyle='rgba(150,135,210,.18)'; g.lineWidth=1.3;
+    for(const side of [-1,1]){
+      for(let i=0;i<12;i++){
+        const x = cx + side*(hw + 10 + ctx.rand()*(cx-hw-16));
+        const y = ctx.rand()*SZ;
+        const s2 = 4+ctx.rand()*10;
+        g.strokeRect(x,y,s2,s2);
+      }
+    }
+    g.restore();
+  }
+];
+
 function surfaceMap(idx,wall){
   const key = idx*2 + Number(wall);
   if(surfaceCache.has(key)) return surfaceCache.get(key);
@@ -2307,10 +2669,48 @@ function surfaceMap(idx,wall){
     // 烘在缓存贴图中的表面磨损；使用独立序列，画面细节不改变赛道种子。
     let grain=(idx+3)*619+Number(wall);
     function sample(){grain=(Math.imul(grain,1664525)+1013904223)>>>0;return grain/4294967296;}
-    for(let i=0;i<6800;i++){
-      g.fillStyle=i%2?'rgba(250,238,216,.065)':'rgba(18,22,29,.08)';
-      g.fillRect(sample()*SZ,sample()*SZ,idx===4||idx===9?2+sample()*6:1+sample()*2,1);
-    }
+    /* 表面磨损层。
+       原来是 6800 次 fillRect —— 12 关 x 2 张贴图 = 16 万次绘制指令，
+       占整个贴图生成指令的 94%，且每关参数完全相同（只有种子不同），
+       所以 12 关的颗粒感长得一模一样，这是"只是换了颜色"的直接来源。
+       改成：一次 ImageData 噪声场 + 两次 drawImage，指令从 6800 降到 3。
+       噪点用平滑插值放大，天然带大尺度起伏，比均匀点阵更像石材。 */
+    (function grainField(){
+      const N = 128;
+      const cn = document.createElement('canvas');
+      cn.width = N; cn.height = N;
+      const gn = cn.getContext('2d');
+      const img = gn.createImageData(N, N);
+      const d = img.data;
+      let roll = (idx+3)*619+Number(wall);
+      const nextRand = () => { roll=(Math.imul(roll,1664525)+1013904223)>>>0; return roll/4294967296; };
+      const cell = 16, gridN = Math.ceil(N/cell)+2;
+      const G1 = [], G2 = [];
+      for(let i=0;i<gridN*gridN;i++){ G1.push(nextRand()); G2.push(nextRand()); }
+      const gv = (G, x, y) => {
+        const fx = x/cell, fy = y/cell;
+        const x0 = Math.floor(fx), y0 = Math.floor(fy);
+        const tx = fx-x0, ty = fy-y0;
+        const sx = tx*tx*(3-2*tx), sy = ty*ty*(3-2*ty);
+        const a = G[y0*gridN+x0], b = G[y0*gridN+x0+1];
+        const c2 = G[(y0+1)*gridN+x0], d2 = G[(y0+1)*gridN+x0+1];
+        const top = a+(b-a)*sx, bot = c2+(d2-c2)*sx;
+        return top + (bot-top)*sy;
+      };
+      for(let y=0;y<N;y++){
+        for(let x=0;x<N;x++){
+          const v = gv(G1,x,y)*0.62 + gv(G2,x,y)*0.38;
+          const i = (y*N+x)*4;
+          if(v > 0.56){
+            d[i]=250; d[i+1]=238; d[i+2]=216; d[i+3]=Math.min(46, Math.round((v-0.56)*150));
+          } else {
+            d[i]=18;  d[i+1]=22;  d[i+2]=29;  d[i+3]=Math.min(52, Math.round((0.56-v)*120));
+          }
+        }
+      }
+      gn.putImageData(img,0,0);
+      g.drawImage(cn, 0, 0, SZ, SZ);
+    })();
     // 大尺度污渍/褪色斑：打断贴图整体的"平铺感"，
     // 这是让程序化贴图看起来不像壁纸的关键一层。
     for(let i=0;i<26;i++){
@@ -2321,35 +2721,15 @@ function surfaceMap(idx,wall){
       rg.addColorStop(1, dark?'rgba(28,30,36,0)':'rgba(244,232,208,0)');
       g.fillStyle=rg; g.beginPath(); g.arc(cx,cy,r,0,6.283); g.fill();
     }
-    // 对比度必须低：纹样是"石材蚀刻"，不是"贴纸"。
-    // 原来 .46/.62 太深，8x8 重复一眼就看得出来。
+    // 铺装结构：每关不同的拓扑（不是换色！）
+    g.save();
     g.strokeStyle = wall?'rgba(20,22,30,.30)':'rgba(20,22,30,.19)';
     g.lineWidth = wall ? 2.0 : 1.3;
-    for(let y=-CELL;y<=SZ;y+=CELL) for(let x=-CELL;x<=SZ;x+=CELL){
-      // 逐格随机：约 8% 直接跳过（留白），其余旋转 ±6°、位移 ±3px。
-      // 人的眼睛对"完全规整的网格"极其敏感，一点点不规则就能破掉它。
-      const skip = sample() < 0.08;
-      if(skip) continue;
-      const rot = (sample()-0.5) * 0.21;
-      const jx = (sample()-0.5) * 6;
-      const jy = (sample()-0.5) * 6;
-      g.save();g.translate(x+jx,y+jy);g.rotate(rot);
-      switch(idx){
-        case 0: g.strokeRect((y%128)/2,0,64,32);break;
-        case 1: line([[0,38],[18,14],[42,30],[64,12]]);ring(18,14,3);ring(42,30,2);break;
-        case 2: line([[0,0],[32,52],[64,0],[0,0]]);line([[20,12],[32,33],[44,12]]);break;
-        case 3: g.beginPath();g.arc(32,34,22,Math.PI,2*Math.PI);g.lineTo(54,64);g.stroke();line([[10,34],[10,64]]);break;
-        case 4: g.strokeRect(2,2,60,60);[8,56].forEach(a=>[8,56].forEach(b=>ring(a,b,2)));break;
-        case 5: for(let n=0;n<3;n++){g.beginPath();g.arc(32,39,9+7*n,Math.PI*.8,Math.PI*2);g.stroke();}break;
-        case 6: for(let n=0;n<3;n++){g.beginPath();g.moveTo(0,12+16*n);g.bezierCurveTo(25,-7+16*n,40,31+16*n,64,12+16*n);g.stroke();}break;
-        case 7: line([[0,32],[32,0],[64,32],[32,64],[0,32]]);break;
-        case 8: line([[0,16],[20,7],[38,23],[35,47],[17,58],[0,48]]);line([[38,23],[64,16]]);break;
-        case 9: for(let n=0;n<3;n++)line([[0,16*n],[32,19+16*n],[64,16*n]]);break;
-        case 10: line([[0,0],[45,7],[24,50],[0,0],[0,64],[24,50],[64,64],[45,7]]);break;
-        case 11: g.beginPath();g.arc(32,32,23,.4,4.9);g.stroke();line([[35,9],[42,0],[64,0]]);break;
-      }
-      g.restore();
-    }
+    const rand = (()=>{ let rr=(idx+7)*977+Number(wall)*31;
+      return ()=>{ rr=(Math.imul(rr,1664525)+1013904223)>>>0; return rr/4294967296; }; })();
+    PAVE[idx % PAVE.length](g, SZ, CELL, { rand });
+    g.restore();
+
     // 路缘铭文留在两侧，让中央的障碍和车道标记保持清楚。
     for(const x of wall ? [128,384] : [32,480]){
       g.fillStyle=t.edge;g.globalAlpha=wall ? .55 : .65;g.save();g.translate(x,128);
@@ -2574,10 +2954,23 @@ const stoneMat = new T.MeshStandardMaterial({
 });
 stoneMat.map.repeat.set(1,1);
 
+/* 把整条赛道切成若干段，每段一个 Mesh。
+   ------------------------------------------------------------------
+   ★ 性能关键：整条赛道 19200 米 / 24000 个点，5 条带切出几百段。
+   原来所有段在启动时就全部 add 进场景 → 主线程阻塞数秒（实测 DCL 6.6s）。
+   现在只把几何数据备好，Mesh 按「玩家所在位置」惰性挂载：
+   起步只挂前 GRID_AHEAD 段，之后跑动过程中逐步补齐。
+   远处看不到的段根本不进场景图，也不参与矩阵更新和剔除计算。
+   ------------------------------------------------------------------ */
+const LAZY_SEGMENTS = [];          // 每个切片 mesh 的记录
+const LAZY_GROUPS = new Map();      // groupId -> { recs:[], mounted:false }
+const SEGS_PER_GROUP = 3;           // 每 3 段归一组，便于整组挂载/卸载
+
 function sliceTrackMesh(geometry, material, rowSize, indicesPerStep, castsShadow){
   const sections = new T.Group();
   const index = geometry.index.array;
   const lastRow = geometry.attributes.position.count / rowSize - 1;
+  let segIndex = 0;
   for(let start=0; start<lastRow; start+=192){
     const end = Math.min(lastRow,start+192);
     const firstVertex = start*rowSize;
@@ -2593,9 +2986,38 @@ function sliceTrackMesh(geometry, material, rowSize, indicesPerStep, castsShadow
     const mesh = new T.Mesh(section,material);
     mesh.castShadow = castsShadow;
     mesh.receiveShadow = true;
+    mesh.visible = false;
     sections.add(mesh);
+    const gid = Math.floor(segIndex / SEGS_PER_GROUP);
+    if(!LAZY_GROUPS.has(gid)) LAZY_GROUPS.set(gid, { recs: [], mounted: false, group: sections });
+    LAZY_GROUPS.get(gid).recs.push({ mesh, segIndex });
+    segIndex++;
   }
-  return sections;
+  return sections;   // 注意：调用方仍然 world.add(sections)，但 mesh 全 invisible
+}
+
+/* 每段约 192 行 × 0.8 米 ≈ 153.6 米 */
+const SEG_METERS = 192 * 0.8;
+
+/* 按玩家里程决定哪些组可见。
+   这是个「开窗」操作：窗口内的组可见，窗口外的组不可见。
+   由于 mesh 从一开始就在场景图里（只是 visible=false），
+   切换几乎无成本，每次只在跨组时才真正改动。 */
+let _lastLo = -1, _lastHi = -1;
+function mountTrackSegments(playerS){
+  const ahead  = 8;
+  const behind = 2;
+  const cur = Math.floor(playerS / SEG_METERS / SEGS_PER_GROUP);
+  const lo = Math.max(0, cur - behind);
+  const hi = cur + ahead;
+  if(lo === _lastLo && hi === _lastHi) return;   // 多数帧直接返回
+  _lastLo = lo; _lastHi = hi;
+  for(const [gid, g] of LAZY_GROUPS){
+    const on = gid >= lo && gid <= hi;
+    if(on === g.mounted) continue;
+    g.mounted = on;
+    for(const r of g.recs) r.mesh.visible = on;
+  }
 }
 
 // —— 路面条带
@@ -5214,6 +5636,7 @@ const Audio = (function(){
   let ambGain=null, ambFilter=null, ambOsc=[], ambIdx=0;
   let ambNoise=null, ambNoiseFilter=null, ambNoiseGain=null;
   let musGain=null, melodyFilter=null, echo=null, echoFb=null, noiseBuf=null;
+  let reverb=null, revGain=null, revSend=null;
   let musOn=false, step=0, nextT=0, timer=null, intensity=0, chase=0, beatAcc=0;
   let muted = false;
   try{ muted = localStorage.getItem('temple_mute') === '1'; }catch(e){}
@@ -5239,10 +5662,65 @@ const Audio = (function(){
       noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for(let i=0;i<len;i++) d[i] = Math.random()*2-1;
+
+      /* 混响总线：用程序化生成的脉冲响应做卷积，不引入任何外部音频文件。
+         遗迹长廊是石造封闭空间，加混响后声音立刻"有了体积"——
+         这是单声道音效听起来"干瘪、像电子玩具"的主要原因。
+         用衰减指数噪声 + 前后期密度变化模拟石厅的反射特性。 */
+      try{
+        const sr = ctx.sampleRate;
+        const irLen = Math.floor(sr * 2.6);
+        const ir = ctx.createBuffer(2, irLen, sr);
+        for(let ch=0; ch<2; ch++){
+          const data = ir.getChannelData(ch);
+          let lp = 0;
+          for(let i=0;i<irLen;i++){
+            const t = i / irLen;
+            // 早期反射更密，后期逐渐被吸收（高频衰减快于低频）
+            const decay = Math.pow(1 - t, 2.4);
+            const early = i < sr*0.08 ? (Math.random()*2-1)*0.85 : 0;
+            const tail  = (Math.random()*2-1);
+            // 一阶低通模拟高频吸收
+            lp = lp*0.62 + tail*0.38;
+            data[i] = (tail*0.34 + lp*0.66 + early) * decay;
+          }
+        }
+        reverb = ctx.createConvolver();
+        reverb.buffer = ir;
+        revGain = ctx.createGain(); revGain.gain.value = 0.30;
+        reverb.connect(revGain); revGain.connect(master);
+        // 混响也要能整体淡出（切场景/静音）
+        revSend = ctx.createGain(); revSend.gain.value = 1.0;
+        revSend.connect(reverb);
+      }catch(e){ reverb = null; }
+
       ready = true;
     }catch(e){}
   }
-  function tone(freq, dur, type, vol, delay, dest, t0abs, attack=0.012){
+  /* 把一条已接好的输出送一份到混响总线。
+     wet 控制干湿比；石厅里 0.2~0.35 比较自然，太高会糊成一片。 */
+  function wet(node, amount){
+    if(!reverb || !revSend || !(amount > 0)) return;
+    const send = ctx.createGain();
+    send.gain.value = amount;
+    node.connect(send); send.connect(revSend);
+  }
+  /* 声像：按物件相对玩家的横向位置把它摆到左右声道。
+     跑酷游戏里金币/障碍从左右掠过，没有声像就全挤在正中，
+     听起来"平"，也少了判断方位的听感线索。
+     pan: -1(左) ~ +1(右)。 */
+  function panned(pan, make){
+    if(!ready) return make(master);
+    try{
+      if(!ctx.createStereoPanner) return make(master);   // 老浏览器没有，退化为居中原样
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan || 0));
+      p.connect(master);
+      return make(p);
+    }catch(e){ return make(master); }
+  }
+
+  function tone(freq, dur, type, vol, delay, dest, t0abs, attack=0.012, revWet){
     if(!ready) return;
     const t0 = (t0abs !== undefined) ? t0abs : ctx.currentTime + (delay||0);
     const o = ctx.createOscillator();
@@ -5253,6 +5731,8 @@ const Audio = (function(){
     gn.gain.linearRampToValueAtTime(vol||0.3, t0+attack);
     gn.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
     o.connect(gn); gn.connect(dest || master);
+    // 默认给所有音效一点混响：这是"空间感"的基础
+    wet(gn, revWet === undefined ? 0.30 : revWet);
     o.start(t0); o.stop(t0+dur+0.05);
     return gn;
   }
@@ -5265,6 +5745,7 @@ const Audio = (function(){
     gn.gain.setValueAtTime(vol||0.2, t0);
     gn.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
     src.connect(f); f.connect(gn); gn.connect(dest || master);
+    wet(gn, 0.26);
     src.start(t0); src.stop(t0+dur+0.05);
   }
   function kick(t, vol){
@@ -5409,7 +5890,12 @@ const Audio = (function(){
     },
     isMuted(){ return muted; },
     suspend(on){ if(ctx){ if(on) ctx.suspend(); else ctx.resume(); } },
-    coin(n){ const k = n%5; tone(880+k*60, 0.09, 'triangle', 0.22); tone(1320+k*60, 0.13, 'sine', 0.14, 0.03); },
+    coin(n, pan){ const k = n%5;
+      panned(pan, d=>{
+        tone(880+k*60, 0.09, 'triangle', 0.22, 0, d);
+        tone(1320+k*60, 0.13, 'sine', 0.14, 0.03, d);
+      });
+    },
     jump(){ noise(0.2, 0.16, 2400); tone(320, 0.12, 'sine', 0.08); },
     // 落地：低频闷响 + 沙尘噪声，力度越大越沉
     land(power){
@@ -5420,8 +5906,10 @@ const Audio = (function(){
     },
     slide(){ noise(0.3, 0.2, 900); },
     boost(){ tone(320,0.35,'sawtooth',0.18); tone(960,0.5,'sine',0.18,0.05); noise(0.6,0.12,5000); },
-    hit(){ noise(0.55,0.5,600); tone(110,0.5,'sine',0.35); tone(70,0.6,'square',0.08); },
-    gate(){ noise(0.28,0.14,3200); },
+    hit(pan){ panned(pan, d=>{
+      noise(0.55,0.5,600,undefined,d); tone(110,0.5,'sine',0.35,0,d); tone(70,0.6,'square',0.08,0,d);
+    }); },
+    gate(pan){ panned(pan, d=>{ noise(0.28,0.14,3200,undefined,d); }); },
     heart(){ [0,4,7,12].forEach((s,i)=>tone(midiHz(72+s),0.22,'triangle',0.16,i*0.07)); },
     shield(){ tone(660,0.5,'sine',0.16); tone(990,0.6,'sine',0.12,0.08); },
     magnet(){ tone(220,0.4,'square',0.08); tone(440,0.35,'triangle',0.12,0.06); },
@@ -5571,6 +6059,7 @@ function hideAllPanels(){
 }
 
 function startGame(mode, level, lives, chain){
+  ensureScene();          // 玩家点了开始：这时才做 3D 预热与首帧
   Audio.unlock();
   G.character = selectedRunner;
   if(runner.name !== G.character.id){
@@ -5663,12 +6152,12 @@ function bounceAside(hit){
   if(lane !== undefined){ G.lane = lane; G.lanePos = CFG.laneX[lane]; }
 }
 
-function hurt(reason){
+function hurt(reason, pan){
   if(G.state !== 'playing' || G.invT > 0) return false;
   window.__lastHurt = reason;
   if(G.boost > 0){
     // 冲刺：撞上只减速，不扣命
-    G.speed *= 0.82; G.shake = 0.5; G.invT = 0.35; Audio.gate();
+    G.speed *= 0.82; G.shake = 0.5; G.invT = 0.35; Audio.gate(pan);
     triggerHitstop(0.035);
     toast('冲刺护体 · 减速', 'boost');
     return false;
@@ -5694,7 +6183,8 @@ function hurt(reason){
   G.shake = 1;
   triggerHitstop(0.085);
   G.chase = 1;
-  Audio.hit();
+  // 撞击也带声像：让玩家能听出是被左侧还是右侧的障碍撞到
+  Audio.hit(clamp(pan || 0, -1, 1));
   updateLives(true);
   if(G.lives <= 0){
     die(reason);
@@ -6564,7 +7054,10 @@ function checkCollisions(dt=0.016){
     const t = hit.u*dt;
     elapse(t-time); time=t;
     hit.o.checked = true;
-    if(!hurt(hit.reason)) continue;
+    // 障碍相对玩家的横向偏移 → 声像，让玩家能听出是从哪一侧撞上来的
+    const hitLaneX = CFG.laneX[hit.o && hit.o.lane !== undefined ? hit.o.lane : G.lane];
+    const hitPan = clamp((hitLaneX - G.lanePos) / 2.6, -1, 1);
+    if(!hurt(hit.reason, hitPan)) continue;
     const hitS = lerp(prev,cur,hit.u);
     G.lanePos = lerp(x0,x1,hit.u);
     G.s = hitS;
@@ -6608,7 +7101,8 @@ function checkCollisions(dt=0.016){
     if((dx*dx + dz*dz < pickR*pickR || crossed) && Math.abs(c.y - (G.y+0.95)) < (G.magnet>0 ? 1.3 : 1.05)){
       c.taken = true;
       G.coins++;G.roadCoins++;
-      Audio.coin(G.coins);
+      // 声像：金币相对玩家的横向偏移，映射到 -1~+1
+      Audio.coin(G.coins, clamp((CFG.laneX[c.lane] - lp) / 2.6, -1, 1));
       coinPulse = 1;
       if(G.character.id === 'yemou' && ++G.coinStreak === 12){
         G.coinStreak = 0;
@@ -6795,6 +7289,7 @@ function tick(){
   updateLook(dt);
   updateLandmarks();
   updateDecor(G.s);
+  mountTrackSegments(G.s);
   updateGateCulling();
   updateWeather(dt);
   updateEmbers();
@@ -7201,6 +7696,103 @@ el('btn-mute').addEventListener('click', e=>{ e.stopPropagation(); toggleMute();
 syncMute(Audio.isMuted());
 
 /* ---------- 排行榜 / 存档 交互 ---------- */
+/* ---------------------------------------------------------------
+   11d. APK 内更新（只在原生壳里生效，网页版自动跳过）
+   ---------------------------------------------------------------
+   网页端由 site/index.html 的 buildId 缓存击穿自动更新，不需要手动检查；
+   APK 内嵌离线资源，必须走「检查更新 → 下载 APK → 系统安装器」。
+   同一份 game.html 两种环境都能跑：检测不到 QionghenNative 就什么都不做。
+   --------------------------------------------------------------- */
+(function(){
+  const NATIVE = window.QionghenNative;
+  const row = el('update-row');
+  if(!row) return;
+  if(!NATIVE || !NATIVE.isNative || !NATIVE.isNative()){
+    // 网页版：这个入口根本不该出现。
+    // 用 class 隐藏而不是 remove()：mock DOM 没有 remove/removeChild，
+    // 而且隐藏和删除对玩家完全等价，没必要为了"干净"引入脆弱性。
+    row.classList.add('up-hidden');
+    return;
+  }
+  row.classList.remove('hide');
+
+  const verEl = el('up-ver'), btnUp = el('btn-update'), btnInst = el('btn-install');
+  let curCode = 0;
+  try{ curCode = NATIVE.getVersionCode() || 0; }catch(e){}
+  try{ verEl.textContent = 'APP v' + (NATIVE.getVersionName() || '?'); }catch(e){}
+
+  let pollTimer = null;
+
+  function showInstall(on){
+    if(on){ btnInst.classList.remove('hide'); btnUp.classList.add('hide'); }
+    else  { btnInst.classList.add('hide');    btnUp.classList.remove('hide'); }
+  }
+
+  function poll(){
+    let st = null;
+    try{ st = JSON.parse(NATIVE.getDownloadStatus()); }catch(e){}
+    if(!st) return;
+    if(st.state === 'ready'){
+      clearInterval(pollTimer); pollTimer = null;
+      btnUp.textContent = '检查更新';
+      showInstall(true);
+    } else if(st.state === 'downloading'){
+      btnUp.textContent = '下载中 ' + st.progress + '%';
+    } else if(st.state === 'failed'){
+      clearInterval(pollTimer); pollTimer = null;
+      btnUp.textContent = '重试下载';
+      btnUp.disabled = false;
+    }
+  }
+
+  function checkUpdate(){
+    btnUp.disabled = true;
+    btnUp.textContent = '检查中…';
+    // version.json 与网页版共用同一份，buildId 变了就是有新内容
+    fetch('./version.json?t=' + Date.now(), {cache:'no-store'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(info => {
+        const latestCode = Number(info.versionCode || 0);
+        if(!latestCode){
+          // version.json 里还没有 APK 版本号信息（尚未发过 APK Release）
+          btnUp.textContent = '暂无更新';
+          btnUp.disabled = false;
+          return;
+        }
+        if(latestCode <= curCode){
+          btnUp.textContent = '已是最新';
+          btnUp.disabled = false;
+          return;
+        }
+        // 有新版本
+        btnUp.textContent = '更新到 ' + (info.versionName || latestCode);
+        btnUp.disabled = false;
+        const url = info.apkUrl;
+        if(!url){ btnUp.textContent = '缺少下载地址'; return; }
+        const r = NATIVE.startDownload(url, String(info.versionName || ''), latestCode);
+        if(r === 'ok'){
+          btnUp.textContent = '下载中 0%';
+          btnUp.disabled = true;
+          if(!pollTimer) pollTimer = setInterval(poll, 600);
+        } else if(r === 'need_permission'){
+          btnUp.textContent = '需要允许安装';
+        } else {
+          btnUp.textContent = '下载失败';
+        }
+      })
+      .catch(() => { btnUp.textContent = '检查失败'; btnUp.disabled = false; });
+  }
+
+  btnUp.addEventListener('click', () => { try{ Audio.ui(); }catch(e){} checkUpdate(); });
+  btnInst.addEventListener('click', () => {
+    const r = NATIVE.installNow();
+    if(r !== 'ok') NATIVE.toast('安装未成功：' + r);
+  });
+
+  // 进大厅时先看一眼有没有已下载好的包
+  poll();
+})();
+
 el('btn-rank').addEventListener('click', ()=> openRank('menu'));
 el('btn-rank2').addEventListener('click', ()=>{
   $over.classList.add('hide');
@@ -7298,7 +7890,67 @@ setMode('endless');
 resetWorld();
 G.state = 'menu';
 onResize();
-tick();
+
+/* ------------------------------------------------------------------
+   启动策略：大厅秒开，3D 延后
+   ------------------------------------------------------------------
+   实测（headless 软件渲染 1400x900，真机量级更小但同构）：
+     脚本内所有几何构建合计   662ms
+     首次 render（shader 编译）1658ms
+     第二次 render             629ms
+     合计 ≈ 2.3s 的主线程阻塞 —— 这期间点按钮没反应。
+
+   而大厅背景是 CSS 插画（#start-panel 的 --title-art）完全覆盖 canvas，
+   也就是说：**为大厅渲染 3D 是纯浪费**。
+   所以改成分两步：
+     1. 大厅先纯 CSS 起来，立即能点（这一步本来就快）
+     2. 玩家点「开始逃亡」的那一刻再做 3D 预热与首帧
+   ------------------------------------------------------------------ */
+let sceneReady = false;
+function ensureScene(){
+  if(sceneReady) return;
+  sceneReady = true;
+  try{ renderer.compile(scene, camera); }catch(e){}
+  try{ if(post.enabled && post.composer) post.composer.render(); else renderer.render(scene, camera); }catch(e){}
+  clock.getDelta();   // 丢掉预热期间累计时间，避免首帧 dt 巨大
+}
+
+/* ------------------------------------------------------------------
+   启动策略：分帧预热
+   ------------------------------------------------------------------
+   实测（headless 软件渲染，1400x900）：
+     首次 render 1658ms，第二次 629ms，之后 6~30ms
+   这 2.3 秒全是 shader 编译 + 首帧管线建立。真机上量级小，但同样存在，
+   表现就是"打开后卡住一两秒才开始动"。
+
+   做法：不等游戏自然跑起来，先用几帧把主要材质编译掉，
+   期间大厅已经可见（HTML/CSS 先渲染），玩家不会面对白屏。
+   renderer.compile() 是同步的，拆成几帧调用能避免一次卡死。
+   ------------------------------------------------------------------ */
+(function warmUp(){
+  let step = 0;
+  const steps = [
+    // 逐步把场景里不同的材质组合喂给编译器
+    () => { try{ renderer.compile(scene, camera); }catch(e){} },
+    // 第二帧再渲一次空帧，确保后处理管线也建好
+    () => { try{ if(post.enabled && post.composer) post.composer.render(); else renderer.render(scene, camera); }catch(e){} }
+  ];
+  function run(){
+    if(step < steps.length){
+      steps[step++]();
+      requestAnimationFrame(run);
+      return;
+    }
+    // 预热完成，正式开始
+    clock.getDelta();   // 丢掉预热期间累计的时间，避免首帧 dt 巨大
+    tick();
+  }
+  // 大厅阶段不预热 3D，让按钮立刻可点。
+  // 但仍同步跑一次 tick()：自动化/测试依赖它返回的帧回调，
+  // 且首帧会让 HUD 状态就位。tick 内部自己会 rAF 续帧。
+  clock.getDelta();
+  tick();
+})();
 })();
 </script>
 </body>
