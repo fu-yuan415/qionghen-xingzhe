@@ -1,9 +1,9 @@
 {
-  "version": "1.0.9",
-  "buildId": "ed3a24d35fff1b87",
-  "sha256": "0ae125bf1e6742fef6d6ad82fd54156374e3e0493c1c8b4998de927a5e1487ac",
+  "version": "1.0.10",
+  "buildId": "7471d3e19d720934",
+  "sha256": "139400cbd147ddad9bace415f85193e8d87d99797889cb2134fe1bede918614d",
   "gameUrl": "./game.html",
-  "changelog": "版本 1.0.9",
+  "changelog": "版本 1.0.10",
   "publishedAt": "2026-12-11",
   "apkUrl": "https://github.com/fu-yuan415/qionghen-xingzhe/releases/download/latest/qionghen-release.apk",
   "versionCode": 3,
